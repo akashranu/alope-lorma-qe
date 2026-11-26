@@ -38,3 +38,50 @@ Extends HuggingFace's `Trainer` class to handle:
 ### Layer-wise Evaluation
 Regression heads are attached to selected intermediate Transformer layers (`−1, −7, −9, −11`) to evaluate which layer representations produce the strongest QE correlation signals. Results are reported using both Spearman's rank correlation (ρ) and Pearson's correlation (r).
 
+---
+
+## Configuration
+
+- **Base Model:** `meta-llama/Llama-3.2-3B-Instruct` (`bfloat16`)
+- **LoRMA Setup:** `r=128`, `alpha=32`, `mode="post"`, `do_rri=True`, `dropout=0.05`
+- **Target Modules:** `q_proj`, `k_proj`, `v_proj`, `o_proj`, `up_proj`, `down_proj`, `gate_proj`
+- **Training:** 2 epochs, batch size 32, cosine LR schedule (`2e-4`, 5% warmup), `max_length=256`, gradient checkpointing enabled
+- **Languages:** English → Hindi, Marathi, Telugu (trained jointly; evaluated per language pair)
+
+---
+
+## Data Format
+
+Training and test files are tab-separated (`.tsv`) with the columns: `original`, `translation`, `mean` (human Direct Assessment score, 0–100), `source_lang`, and `target_lang`.
+
+Each example is formatted with the prompt:
+> `Score the following translation from {src} to {tgt} on a scale 0–100. {src} source: "{source}" {tgt} translation: "{target}" Score: `
+
+---
+
+## Usage
+
+### Requirements
+`torch`, `transformers`, `datasets`, `transformer-heads`, `safetensors`, `pandas`, `numpy`, `scipy`
+
+### Training
+Update `TRAIN_FILES`, `OUTPUT_DIR`, and `layer_hook` (`-1`, `-7`, `-9`, or `-11`) in the training script, then run:
+```bash
+python ALOPE_LoRMA/ALOPE_with_LoRMA_training.py
+```
+
+### Inference & Evaluation
+Point `TRAINED_MODEL_PATH` to the saved checkpoint (`safetensors` or `.bin`) and run:
+```bash
+python ALOPE_LoRMA/ALOPE_with_LoRMA_inference.py
+```
+This outputs per-language prediction CSVs (`{lang}_preds.csv`) and an aggregated `correlation_summary.csv` (Pearson *r* and Spearman *ρ*).
+
+---
+
+## Engineering Notes
+
+- **Gradient Checkpointing with `HeadedModel`:** Delegated `gradient_checkpointing_enable/disable` to the underlying LLaMA backbone and registered input-embedding grad hooks to support memory-efficient training with frozen base weights.
+- **Attention & RoPE Compatibility:** Patched `HeadedModel` to use eager attention (avoiding SDPA dispatch issues with intermediate layer hooks) and normalised `LlamaConfig` RoPE scaling validation across `transformers` versions.
+- **Sharded Checkpoint Loading:** Inference automatically resolves sharded `model.safetensors.index.json`, single-file `safetensors`, or legacy `pytorch_model.bin` weights.
+
